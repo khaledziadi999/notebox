@@ -1,0 +1,88 @@
+name: Build NoteBox iOS (.ipa) & Android (.apk)
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  build-ios-ipa:
+    name: Build iOS IPA (Unsigned)
+    runs-on: macos-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: 'stable'
+
+      - name: Generate iOS platform scaffolding if missing
+        run: |
+          if [ ! -f "ios/Runner.xcodeproj/project.pbxproj" ]; then
+            flutter create . --platforms=ios --org com.notebox --project-name notebox
+          fi
+          # Set exact Bundle ID
+          sed -i '' 's/com.notebox.notebox/com.notebox.securty/g' ios/Runner.xcodeproj/project.pbxproj || true
+
+      - name: Install dependencies
+        run: flutter pub get
+
+      - name: Build iOS Release (No Codesign)
+        run: flutter build ios --release --no-codesign
+
+      - name: Package Runner.app into NoteBox-iOS.ipa
+        run: |
+          mkdir -p Payload
+          cp -r build/ios/iphoneos/Runner.app Payload/
+          zip -r NoteBox-iOS.ipa Payload
+          rm -rf Payload
+
+      - name: Upload NoteBox-iOS.ipa Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: NoteBox-iOS-IPA
+          path: NoteBox-iOS.ipa
+
+  build-android-apk:
+    name: Build Android APK
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: 'stable'
+
+      - name: Generate Android scaffolding & apply overlays
+        run: |
+          cp android/app/google-services.json /tmp/google-services.json
+          cp android/app/src/main/kotlin/com/notebox/securty/MainActivity.kt /tmp/MainActivity.kt
+          cp android/gradle.properties /tmp/gradle.properties
+          flutter create . --platforms=android --org com.notebox --project-name notebox
+          cp /tmp/google-services.json android/app/google-services.json
+          mkdir -p android/app/src/main/kotlin/com/notebox/securty
+          cp /tmp/MainActivity.kt android/app/src/main/kotlin/com/notebox/securty/MainActivity.kt
+          cp /tmp/gradle.properties android/gradle.properties
+          # Set exact applicationId com.notebox.securty
+          sed -i 's/com.notebox.notebox/com.notebox.securty/g' android/app/build.gradle* || true
+
+      - name: Build Android Release APK
+        run: |
+          flutter pub get
+          flutter build apk --release
+
+      - name: Upload NoteBox-Android.apk Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: NoteBox-Android-APK
+          path: build/app/outputs/flutter-apk/app-release.apk
